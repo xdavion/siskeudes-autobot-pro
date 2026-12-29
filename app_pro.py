@@ -57,6 +57,20 @@ from print_driver import (
     PrintNotReadyError,
     SiskeudesPrintDriver,
 )
+from rab_data import (
+    SUMBERDANA_CODE_TO_NAME,
+    RabRow,
+    create_rab_template,
+    load_rab_excel,
+    parse_siskeudes_rab_pdf,
+    resolve_sumberdana_label,
+    update_rab_excel_result,
+)
+from rab_driver import (
+    RabNotReadyError,
+    RabPopupError,
+    SiskeudesRabDriver,
+)
 from siskeudes_driver import (
     SPEED_PROFILES,
     BotStoppedError,
@@ -134,9 +148,9 @@ class SiskeudesAutoBotProApp:
     def __init__(self, root: ctk.CTk, show_startup_popup: bool = True):
         self.root = root
         self.root.title(f"{APP_NAME} {APP_VERSION} — {self.WINDOW_TITLE_SUFFIX}")
-        # Positioned neatly on the left, below TppToolbar (y=50) and left of TFormMenuSPP (x=598)
-        self.root.geometry("585x690+8+62")
-        self.root.minsize(540, 580)
+        # Positioned neatly on the left, below TppToolbar (y=50) and left of TFormMenuSPP (x=598) / TFormMenuAnggaran (x=605)
+        self.root.geometry("592x695+6+60")
+        self.root.minsize(555, 580)
 
         # Apply bundled window icon (re-applied at 250ms & 650ms so CustomTkinter's default icon timer cannot overwrite it)
         self._icon_path = get_resource_path("assets/app_icon.ico")
@@ -185,6 +199,17 @@ class SiskeudesAutoBotProApp:
         self.print_pause_every = tk.StringVar(value="0")
         self.print_skip_printed = tk.BooleanVar(value=True)
         self.print_dry_run = tk.BooleanVar(value=True)
+
+        # Auto-Input RAB / SILTAP state variables
+        self.rab_source_path = tk.StringVar(value="")
+        self.rab_rek_filter_var = tk.StringVar(value="Semua Rekening")
+        self.rab_speed_var = tk.StringVar(value="Normal (Disarankan - Online)")
+        self.rab_sumberdana_override = tk.StringVar(value="Ikut Data (PDF/Excel)")
+        self.rab_use_custom_no = tk.BooleanVar(value=True)
+        self.rab_dry_run = tk.BooleanVar(value=True)
+        self.rab_rows: list[RabRow] = []
+        self.rab_rekening_map: dict[str, str] = {}
+        self.rab_rek_choice_to_code: dict[str, str] = {"Semua Rekening": "ALL"}
 
         # Configure ttk Treeview styling
         self._style_treeview()
@@ -549,10 +574,10 @@ class SiskeudesAutoBotProApp:
         nav_wrap.pack(side="top", fill="x")
 
         self._guide_tab_name = "Panduan" if self.IS_PERSONAL_EDITION else "Panduan & Donasi"
-        self.nav_var = tk.StringVar(value="Auto-Input Kwitansi")
+        self.nav_var = tk.StringVar(value="Input Kwitansi")
         self.nav_seg = ctk.CTkSegmentedButton(
             nav_wrap,
-            values=["Auto-Input Kwitansi", "Auto-Cetak Kuitansi", self._guide_tab_name],
+            values=["Input Kwitansi", "Input RAB / SILTAP", "Cetak Kuitansi", self._guide_tab_name],
             variable=self.nav_var,
             command=self._switch_page,
             height=34,
@@ -562,20 +587,21 @@ class SiskeudesAutoBotProApp:
             unselected_color=("#E2E8F0", "#1E293B"),
             unselected_hover_color=("#CBD5E1", "#334155"),
             text_color=("#0F172A", "#F8FAFC"),
-            font=ctk.CTkFont("Segoe UI", 11, "bold"),
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
         )
-        self.nav_seg.pack(fill="x", padx=12, pady=8)
+        self.nav_seg.pack(fill="x", padx=10, pady=8)
 
         # Page Host
         self.page_host = ctk.CTkFrame(self.container, fg_color="transparent")
         self.page_host.pack(fill="both", expand=True, padx=10, pady=(6, 8))
 
         self.pages: dict[str, ctk.CTkFrame] = {}
-        self.pages["Auto-Input Kwitansi"] = self._build_input_page(self.page_host)
-        self.pages["Auto-Cetak Kuitansi"] = self._build_print_page(self.page_host)
+        self.pages["Input Kwitansi"] = self._build_input_page(self.page_host)
+        self.pages["Input RAB / SILTAP"] = self._build_rab_page(self.page_host)
+        self.pages["Cetak Kuitansi"] = self._build_print_page(self.page_host)
         self.pages[self._guide_tab_name] = self._build_guide_page(self.page_host)
 
-        self._show_page("Auto-Input Kwitansi")
+        self._show_page("Input Kwitansi")
 
         if self.excel_path.get() and Path(self.excel_path.get()).exists():
             self.reload_excel(silent=True)
@@ -596,13 +622,15 @@ class SiskeudesAutoBotProApp:
         if self.active_worker and self.active_worker.is_alive():
             messagebox.showwarning("Bot Sedang Berjalan", "Hentikan (STOP) bot yang sedang berjalan dulu sebelum berpindah menu.")
             if self.active_module == "input":
-                self.nav_var.set("Auto-Input Kwitansi")
+                self.nav_var.set("Input Kwitansi")
+            elif self.active_module == "rab":
+                self.nav_var.set("Input RAB / SILTAP")
             elif self.active_module == "print":
-                self.nav_var.set("Auto-Cetak Kuitansi")
+                self.nav_var.set("Cetak Kuitansi")
             return
         self.nav_var.set(name)
         self._show_page(name)
-        if name in ("Auto-Input Kwitansi", "Auto-Cetak Kuitansi"):
+        if name in ("Input Kwitansi", "Input RAB / SILTAP", "Cetak Kuitansi"):
             self.check_siskeudes_all()
 
     def _show_page(self, name: str) -> None:
@@ -864,7 +892,310 @@ class SiskeudesAutoBotProApp:
             self.btn_in_start.configure(text="▶  MULAI INPUT SUNGGUHAN", fg_color="#16A34A", hover_color="#15803D")
 
     # =========================================================================
-    # PAGE 2: AUTO-CETAK KUITANSI
+    # PAGE 2: AUTO-INPUT RAB RINCI / SILTAP (PDF SEMULA & EXCEL)
+    # =========================================================================
+    def _build_rab_page(self, parent: ctk.CTkFrame) -> ctk.CTkFrame:
+        page = ctk.CTkFrame(parent, fg_color="transparent")
+
+        # Bottom pinned controls FIRST (never clipped on any DPI!)
+        btm = ctk.CTkFrame(page, fg_color="transparent")
+        btm.pack(side="bottom", fill="x", pady=(6, 0))
+
+        self.rab_progress = ctk.CTkProgressBar(btm, height=8, corner_radius=4, progress_color="#0F766E")
+        self.rab_progress.set(0)
+        self.rab_progress.pack(fill="x", pady=(0, 3))
+
+        self.lbl_rab_prog = ctk.CTkLabel(
+            btm,
+            text="Siap dijalankan • Pilih PDF RAB Siskeudes (kolom SEMULA) atau Excel • Tekan ESC untuk Stop.",
+            font=ctk.CTkFont("Segoe UI", 10),
+            text_color=("#475569", "#94A3B8"),
+            anchor="w",
+        )
+        self.lbl_rab_prog.pack(fill="x", pady=(0, 5))
+
+        btn_bar = ctk.CTkFrame(btm, fg_color="transparent")
+        btn_bar.pack(fill="x")
+
+        self.btn_rab_start = ctk.CTkButton(
+            btn_bar,
+            text="▶  TES 1 BARIS RAB (SIMULASI)",
+            command=self.start_rab_bot,
+            height=38,
+            corner_radius=8,
+            fg_color="#2563EB",
+            hover_color="#1D4ED8",
+            font=ctk.CTkFont("Segoe UI", 12, "bold"),
+        )
+        self.btn_rab_start.pack(side="left", fill="x", expand=True, padx=(0, 6))
+
+        self.btn_rab_pause = ctk.CTkButton(
+            btn_bar,
+            text="⏸ Pause",
+            command=self.toggle_pause,
+            width=86,
+            height=38,
+            corner_radius=8,
+            fg_color="#D97706",
+            hover_color="#B45309",
+            font=ctk.CTkFont("Segoe UI", 11, "bold"),
+            state="disabled",
+        )
+        self.btn_rab_pause.pack(side="left", padx=(0, 6))
+
+        self.btn_rab_stop = ctk.CTkButton(
+            btn_bar,
+            text="■ Stop (ESC)",
+            command=self.stop_active_bot,
+            width=96,
+            height=38,
+            corner_radius=8,
+            fg_color="#DC2626",
+            hover_color="#B91C1C",
+            font=ctk.CTkFont("Segoe UI", 11, "bold"),
+            state="disabled",
+        )
+        self.btn_rab_stop.pack(side="left")
+
+        # Card 1: Status Form RAB Rinci
+        c1 = ctk.CTkFrame(page, fg_color=("#FFFFFF", "#1E293B"), corner_radius=10, border_width=1, border_color=("#E2E8F0", "#334155"))
+        c1.pack(fill="x", pady=(0, 6))
+        c1_in = ctk.CTkFrame(c1, fg_color="transparent")
+        c1_in.pack(fill="x", padx=10, pady=7)
+
+        self.lbl_rab_status = ctk.CTkLabel(
+            c1_in,
+            text="● Memeriksa jendela Data Penganggaran APBDesa -> :: RAB Rinci :: ...",
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            text_color=("#64748B", "#94A3B8"),
+            anchor="w",
+            justify="left",
+            wraplength=425,
+        )
+        self.lbl_rab_status.pack(side="left", fill="x", expand=True)
+
+        ctk.CTkButton(
+            c1_in,
+            text="Cek Siskeudes",
+            command=self.check_siskeudes_all,
+            width=105,
+            height=28,
+            corner_radius=7,
+            fg_color="#0F766E",
+            hover_color="#115E59",
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+        ).pack(side="right", padx=(6, 0))
+
+        # Card 2: Sumber Data (PDF RAB SEMULA / Excel) & Pengaturan
+        c2 = ctk.CTkFrame(page, fg_color=("#FFFFFF", "#1E293B"), corner_radius=10, border_width=1, border_color=("#E2E8F0", "#334155"))
+        c2.pack(fill="x", pady=(0, 6))
+        c2_in = ctk.CTkFrame(c2, fg_color="transparent")
+        c2_in.pack(fill="x", padx=10, pady=8)
+
+        # Row 1: Path + Import PDF + Pilih Excel
+        r1 = ctk.CTkFrame(c2_in, fg_color="transparent")
+        r1.pack(fill="x", pady=(0, 5))
+        ctk.CTkEntry(
+            r1,
+            textvariable=self.rab_source_path,
+            placeholder_text="Import PDF RAB Siskeudes (SEMULA) atau pilih Excel RAB...",
+            height=28,
+            corner_radius=6,
+            font=ctk.CTkFont("Segoe UI", 10),
+        ).pack(side="left", fill="x", expand=True, padx=(0, 5))
+        ctk.CTkButton(
+            r1,
+            text="📄 Import PDF RAB",
+            command=self.browse_rab_pdf,
+            width=120,
+            height=28,
+            corner_radius=6,
+            fg_color="#B45309",
+            hover_color="#92400E",
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+        ).pack(side="left", padx=(0, 4))
+        ctk.CTkButton(
+            r1,
+            text="Pilih Excel",
+            command=self.browse_rab_excel,
+            width=74,
+            height=28,
+            corner_radius=6,
+            fg_color="#0F766E",
+            hover_color="#115E59",
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+        ).pack(side="left")
+
+        # Row 2: Template / Export Excel / Counts
+        r2 = ctk.CTkFrame(c2_in, fg_color="transparent")
+        r2.pack(fill="x", pady=(0, 6))
+        ctk.CTkButton(
+            r2,
+            text="+ Template Excel",
+            command=self.create_new_rab_template,
+            width=106,
+            height=26,
+            corner_radius=6,
+            fg_color=("#334155", "#334155"),
+            hover_color="#1E293B",
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+        ).pack(side="left", padx=(0, 4))
+        ctk.CTkButton(
+            r2,
+            text="💾 Simpan ke Excel",
+            command=self.export_rab_to_excel,
+            width=112,
+            height=26,
+            corner_radius=6,
+            fg_color="#0284C7",
+            hover_color="#0369A1",
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+        ).pack(side="left", padx=(0, 4))
+        self.lbl_rab_counts = ctk.CTkLabel(
+            r2,
+            text="Total: 0  |  Belum: 0  |  Sukses: 0",
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            text_color=("#0F766E", "#5EEAD4"),
+        )
+        self.lbl_rab_counts.pack(side="right")
+
+        # Row 3: Filter Rekening dropdown (e.g. 5.1.2.01 vs 5.1.2.02)
+        r3 = ctk.CTkFrame(c2_in, fg_color="transparent")
+        r3.pack(fill="x", pady=(0, 5))
+        ctk.CTkLabel(r3, text="Filter Rekening:", font=ctk.CTkFont("Segoe UI", 10, "bold"), width=92, anchor="w").pack(side="left")
+        self.rab_rek_combo = ctk.CTkComboBox(
+            r3,
+            variable=self.rab_rek_filter_var,
+            values=["Semua Rekening"],
+            command=lambda _v: self._refresh_rab_preview(),
+            height=26,
+            font=ctk.CTkFont("Segoe UI", 10),
+            state="readonly",
+        )
+        self.rab_rek_combo.pack(side="left", fill="x", expand=True)
+
+        # Row 4: Sumberdana override + Kecepatan
+        r4 = ctk.CTkFrame(c2_in, fg_color="transparent")
+        r4.pack(fill="x", pady=(0, 5))
+        ctk.CTkLabel(r4, text="Sumberdana:", font=ctk.CTkFont("Segoe UI", 10), width=78, anchor="w").pack(side="left")
+        sd_opts = ["Ikut Data (PDF/Excel)"] + [f"{v} ({k})" for k, v in SUMBERDANA_CODE_TO_NAME.items()]
+        ctk.CTkComboBox(
+            r4,
+            variable=self.rab_sumberdana_override,
+            values=sd_opts,
+            height=26,
+            width=185,
+            font=ctk.CTkFont("Segoe UI", 10),
+            state="readonly",
+        ).pack(side="left", padx=(0, 8))
+        ctk.CTkLabel(r4, text="Jeda:", font=ctk.CTkFont("Segoe UI", 10), width=34, anchor="w").pack(side="left")
+        ctk.CTkComboBox(
+            r4,
+            variable=self.rab_speed_var,
+            values=list(SPEED_PROFILES.keys()),
+            height=26,
+            font=ctk.CTkFont("Segoe UI", 10),
+            state="readonly",
+        ).pack(side="left", fill="x", expand=True)
+
+        # Row 5: Simulation Mode & No. Urut checkbox
+        r5 = ctk.CTkFrame(c2_in, fg_color=("#EFF6FF", "#172554"), corner_radius=7)
+        r5.pack(fill="x", pady=(2, 0))
+        r5_in = ctk.CTkFrame(r5, fg_color="transparent")
+        r5_in.pack(fill="x", padx=8, pady=5)
+        ctk.CTkSwitch(
+            r5_in,
+            text="Mode Simulasi (Tes 1 baris TANPA Simpan)",
+            variable=self.rab_dry_run,
+            command=self._refresh_rab_start_btn,
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            text_color=("#1E3A8A", "#BFDBFE"),
+            progress_color="#2563EB",
+        ).pack(side="left")
+        ctk.CTkCheckBox(
+            r5_in,
+            text="Isi No. Urut",
+            variable=self.rab_use_custom_no,
+            font=ctk.CTkFont("Segoe UI", 10),
+            checkbox_width=18,
+            checkbox_height=18,
+        ).pack(side="right")
+
+        # Card 3: Tabbed Preview / Live Log
+        c3 = ctk.CTkFrame(page, fg_color=("#FFFFFF", "#1E293B"), corner_radius=10, border_width=1, border_color=("#E2E8F0", "#334155"))
+        c3.pack(fill="both", expand=True)
+
+        sub_top = ctk.CTkFrame(c3, fg_color="transparent")
+        sub_top.pack(fill="x", padx=8, pady=(6, 4))
+        self.rab_sub_var = tk.StringVar(value="Preview Rincian RAB (SEMULA)")
+        ctk.CTkSegmentedButton(
+            sub_top,
+            values=["Preview Rincian RAB (SEMULA)", "Log Aktivitas"],
+            variable=self.rab_sub_var,
+            command=self._switch_rab_subtab,
+            height=26,
+            corner_radius=6,
+            selected_color="#0F766E",
+            selected_hover_color="#115E59",
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+        ).pack(side="left")
+
+        self.rab_sub_host = ctk.CTkFrame(c3, fg_color="transparent")
+        self.rab_sub_host.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+
+        self.rab_tree_frame = ctk.CTkFrame(self.rab_sub_host, fg_color="transparent")
+        rcols = ("no", "uraian", "vol", "harga", "sd", "status")
+        self.rab_tree = ttk.Treeview(self.rab_tree_frame, columns=rcols, show="headings", style="Pro.Treeview")
+        self.rab_tree.heading("no", text="No")
+        self.rab_tree.heading("uraian", text="Uraian (Max 50)")
+        self.rab_tree.heading("vol", text="Volume")
+        self.rab_tree.heading("harga", text="Harga Satuan")
+        self.rab_tree.heading("sd", text="SD")
+        self.rab_tree.heading("status", text="Status")
+        self.rab_tree.column("no", width=34, anchor="center")
+        self.rab_tree.column("uraian", width=210, anchor="w")
+        self.rab_tree.column("vol", width=72, anchor="center")
+        self.rab_tree.column("harga", width=92, anchor="e")
+        self.rab_tree.column("sd", width=44, anchor="center")
+        self.rab_tree.column("status", width=72, anchor="center")
+        rab_sb = ttk.Scrollbar(self.rab_tree_frame, orient="vertical", command=self.rab_tree.yview)
+        self.rab_tree.configure(yscrollcommand=rab_sb.set)
+        self.rab_tree.pack(side="left", fill="both", expand=True)
+        rab_sb.pack(side="right", fill="y")
+
+        self.rab_log_frame = ctk.CTkFrame(self.rab_sub_host, fg_color="transparent")
+        self.txt_rab_log = ctk.CTkTextbox(
+            self.rab_log_frame,
+            font=ctk.CTkFont("Consolas", 10),
+            fg_color="#0F172A",
+            text_color="#E2E8F0",
+            corner_radius=6,
+            state="disabled",
+            wrap="word",
+        )
+        self.txt_rab_log.pack(fill="both", expand=True)
+
+        self._switch_rab_subtab("Preview Rincian RAB (SEMULA)")
+        self._refresh_rab_start_btn()
+        return page
+
+    def _switch_rab_subtab(self, name: str) -> None:
+        self.rab_sub_var.set(name)
+        if name.startswith("Preview"):
+            self.rab_log_frame.pack_forget()
+            self.rab_tree_frame.pack(fill="both", expand=True)
+        else:
+            self.rab_tree_frame.pack_forget()
+            self.rab_log_frame.pack(fill="both", expand=True)
+
+    def _refresh_rab_start_btn(self) -> None:
+        if self.rab_dry_run.get():
+            self.btn_rab_start.configure(text="▶  TES 1 BARIS RAB (SIMULASI)", fg_color="#2563EB", hover_color="#1D4ED8")
+        else:
+            self.btn_rab_start.configure(text="▶  MULAI INPUT RAB SUNGGUHAN", fg_color="#16A34A", hover_color="#15803D")
+
+    # =========================================================================
+    # PAGE 3: AUTO-CETAK KUITANSI
     # =========================================================================
     def _build_print_page(self, parent: ctk.CTkFrame) -> ctk.CTkFrame:
         page = ctk.CTkFrame(parent, fg_color="transparent")
@@ -1314,25 +1645,23 @@ class SiskeudesAutoBotProApp:
         guide_text = (
             "A. PERSIAPAN DI SISKEUDES (v2.0.9):\n"
             "  1. Login Siskeudes seperti biasa.\n"
-            "  2. Buka Data Entri -> Penatausahaan -> SPP Kegiatan -> SPP Definitif.\n"
-            "  3. Pilih SPP dan Rincian SPP, lalu buka tab ':: Bukti Pengeluaran ::'.\n"
-            "  4. Untuk Auto-Input pastikan tombol 'Tambah' aktif. Untuk Auto-Cetak pastikan tombol 'Cetak' aktif (mendukung SPP Biasa maupun Daftar Nominatif / SILTAP).\n\n"
-            "B. CARA PAKAI AUTO-INPUT KWITANSI:\n"
+            "  2. Untuk Bukti Pengeluaran / Cetak Kuitansi: Data Entri -> Penatausahaan -> SPP Kegiatan -> SPP Definitif -> tab ':: Bukti Pengeluaran ::'.\n"
+            "  3. Untuk Input RAB / SILTAP: Data Entri -> Penganggaran -> Isian Data Anggaran -> Belanja -> pilih Kegiatan & Rekening -> tab ':: RAB Rinci ::'.\n\n"
+            "B. CARA PAKAI INPUT KWITANSI (TAB 1):\n"
             "  1. Klik '+ Template Baru' atau buka file Template_Bukti_Pengeluaran_Siskeudes.xlsx.\n"
-            "  2. Isi kolom Uraian, Nama_Penerima, dan Nilai (Tanggal boleh kosong).\n"
-            "  3. Simpan lalu TUTUP Microsoft Excel agar bot bisa mencatat STATUS.\n"
-            "  4. Coba 1 baris dulu pakai Mode Simulasi (tidak klik Simpan).\n"
-            "  5. Matikan Mode Simulasi -> klik 'MULAI INPUT SUNGGUHAN'.\n"
-            "     - Jika ada penerima belum terdaftar di Siskeudes, bot menolak simpan,\n"
-            "       klik Batal otomatis, menandai kuning di Excel, lalu lanjut.\n"
-            "     - Jika koneksi/VPN putus, klik Mulai lagi — baris 'SUKSES' otomatis dilewati!\n\n"
-            "C. CARA PAKAI AUTO-CETAK KUITANSI:\n"
-            "  1. Pastikan printer menyala, kertas cukup, dan default printer sudah sesuai.\n"
-            "  2. Pilih baris awal kuitansi di tabel Siskeudes (atau pilih 'Baris paling atas').\n"
-            "  3. Tes dulu 1 kuitansi dengan Mode Simulasi (klik Cancel, hemat kertas).\n"
-            "  4. Matikan Mode Simulasi -> klik 'MULAI CETAK KE PRINTER'.\n"
-            "     - Bisa atur Pause otomatis tiap N lembar untuk isi ulang kertas.\n\n"
-            "D. TOMBOL DARURAT:\n"
+            "  2. Isi kolom Uraian, Nama_Penerima, dan Nilai (Tanggal boleh kosong), simpan lalu TUTUP Excel.\n"
+            "  3. Tes 1 baris pakai Mode Simulasi (tanpa Simpan), lalu jalankan sungguhan.\n"
+            "     - Penerima belum terdaftar -> bot klik Batal otomatis, tandai Excel, lanjut.\n"
+            "     - Koneksi/VPN putus -> jalankan lagi, baris 'SUKSES' otomatis dilewati!\n\n"
+            "C. CARA PAKAI INPUT RAB / SILTAP (TAB 2):\n"
+            "  1. Buka Siskeudes di tab ':: RAB Rinci ::' pada rekening target (misal 5.1.2.01 atau 5.1.2.02).\n"
+            "  2. Klik 'Import PDF RAB' untuk membaca langsung PDF RAB Siskeudes (otomatis ambil kolom SEMULA!), atau pakai Template Excel RAB.\n"
+            "  3. Pilih rekening di 'Filter Rekening' agar sesuai dengan rekening yang sedang dibuka di Siskeudes.\n"
+            "  4. Tes 1 baris pakai Mode Simulasi dulu, lalu matikan simulasi & klik 'MULAI INPUT RAB SUNGGUHAN'.\n\n"
+            "D. CARA PAKAI CETAK KUITANSI (TAB 3):\n"
+            "  1. Mendukung SPP Biasa maupun SPP Daftar Nominatif (SILTAP).\n"
+            "  2. Tes 1 kuitansi pakai Mode Simulasi (klik Cancel, hemat kertas), lalu cetak sungguhan.\n\n"
+            "E. TOMBOL DARURAT:\n"
             "  - Tekan tombol ESC di keyboard kapan saja untuk menghentikan bot seketika!\n"
             f"  - Semua file log tersimpan di folder: {LOG_DIR}"
         )
@@ -1629,7 +1958,12 @@ class SiskeudesAutoBotProApp:
             except Exception:
                 pass
 
-        box = self.txt_in_log if target == "input" else self.txt_pr_log
+        if target == "input":
+            box = self.txt_in_log
+        elif target == "rab":
+            box = self.txt_rab_log
+        else:
+            box = self.txt_pr_log
 
         def _ui():
             try:
@@ -1651,6 +1985,14 @@ class SiskeudesAutoBotProApp:
             text_color=("#166534", "#86EFAC") if ok_in else ("#991B1B", "#FCA5A5"),
         )
 
+        # Check Auto-Input RAB Rinci status
+        d_rab = SiskeudesRabDriver()
+        ok_rab, msg_rab = d_rab.preflight_check()
+        self.lbl_rab_status.configure(
+            text=f"● {msg_rab}",
+            text_color=("#166534", "#86EFAC") if ok_rab else ("#991B1B", "#FCA5A5"),
+        )
+
         # Check Auto-Print status
         d_pr = SiskeudesPrintDriver()
         ok_pr, msg_pr, _ = d_pr.preflight_check()
@@ -1663,12 +2005,14 @@ class SiskeudesAutoBotProApp:
         if self.pause_event.is_set():
             self.pause_event.clear()
             self.btn_in_pause.configure(text="⏸ Pause")
+            self.btn_rab_pause.configure(text="⏸ Pause")
             self.btn_pr_pause.configure(text="⏸ Pause")
             if self.active_module:
                 self._append_log(self.active_module, "Bot DILANJUTKAN oleh pengguna.")
         else:
             self.pause_event.set()
             self.btn_in_pause.configure(text="▶ Lanjut")
+            self.btn_rab_pause.configure(text="▶ Lanjut")
             self.btn_pr_pause.configure(text="▶ Lanjut")
             if self.active_module:
                 self._append_log(self.active_module, "Bot di-PAUSE. Klik 'Lanjut' untuk meneruskan atau 'Stop' untuk berhenti.")
@@ -1954,6 +2298,357 @@ class SiskeudesAutoBotProApp:
                 self.root.after(
                     450,
                     lambda c=sukses_count: self._open_donation_dialog(mode="done", item_count=c, item_kind="bukti pengeluaran"),
+                )
+
+    # =========================================================================
+    # AUTO-INPUT RAB RINCI / SILTAP ACTIONS & WORKER
+    # =========================================================================
+    def _filtered_rab_rows(self) -> list[RabRow]:
+        sel = self.rab_rek_filter_var.get()
+        code = self.rab_rek_choice_to_code.get(sel, "ALL")
+        if code == "ALL":
+            return list(self.rab_rows)
+        return [r for r in self.rab_rows if r.kode_rekening == code]
+
+    def _populate_rab_rekening_choices(self) -> None:
+        counts: dict[str, int] = {}
+        for r in self.rab_rows:
+            counts[r.kode_rekening] = counts.get(r.kode_rekening, 0) + 1
+
+        choices: list[str] = []
+        mapping: dict[str, str] = {}
+        for kode, cnt in counts.items():
+            nama = self.rab_rekening_map.get(kode, "Rincian RAB")
+            label = f"{kode} - {nama[:34]} ({cnt} baris)"
+            choices.append(label)
+            mapping[label] = kode
+
+        all_label = f"Semua Rekening ({len(self.rab_rows)} baris)"
+        choices.append(all_label)
+        mapping[all_label] = "ALL"
+
+        self.rab_rek_choice_to_code = mapping
+        self.rab_rek_combo.configure(values=choices)
+        # Default to the FIRST specific rekening so user doesn't accidentally mix 5.1.2.01 & 5.1.2.02 into one rekening!
+        self.rab_rek_filter_var.set(choices[0] if choices else "Semua Rekening")
+
+    def _refresh_rab_preview(self) -> None:
+        rows = self._filtered_rab_rows()
+        for item in self.rab_tree.get_children():
+            self.rab_tree.delete(item)
+        for idx, r in enumerate(rows):
+            iid = f"rab_{r.row_id}_{idx}"
+            vol_txt = f"{r.jumlah_satuan:g} {r.satuan}"
+            harga_txt = f"{r.harga_satuan:,.0f}".replace(",", ".")
+            self.rab_tree.insert(
+                "",
+                "end",
+                iid=iid,
+                values=(r.nomor_urut or "-", r.uraian, vol_txt, harga_txt, r.sumberdana, r.status or "BELUM"),
+            )
+        done_cnt = sum(1 for r in rows if r.is_done)
+        pend_cnt = len(rows) - done_cnt
+        total_rp = sum(r.total_anggaran for r in rows)
+        self.lbl_rab_counts.configure(
+            text=f"Baris: {len(rows)} | Belum: {pend_cnt} | Sukses: {done_cnt} | Rp {total_rp:,.0f}".replace(",", ".")
+        )
+
+    def browse_rab_pdf(self) -> None:
+        p = filedialog.askopenfilename(
+            title="Pilih File PDF RAB Siskeudes (Otomatis Ambil Kolom SEMULA)",
+            initialdir=str(APP_DIR),
+            filetypes=[("PDF Document", "*.pdf"), ("All Files", "*.*")],
+        )
+        if not p:
+            return
+        self.rab_source_path.set(p)
+        self.load_rab_source(Path(p))
+
+    def browse_rab_excel(self) -> None:
+        p = filedialog.askopenfilename(
+            title="Pilih File Excel Data RAB Rinci",
+            initialdir=str(APP_DIR),
+            filetypes=[("Excel Workbook", "*.xlsx"), ("All Files", "*.*")],
+        )
+        if not p:
+            return
+        self.rab_source_path.set(p)
+        self.load_rab_source(Path(p))
+
+    def load_rab_source(self, path: Path, silent: bool = False) -> None:
+        if not path.is_file():
+            if not silent:
+                messagebox.showwarning("File Tidak Ditemukan", f"File tidak ada:\n{path}")
+            return
+        try:
+            if path.suffix.lower() == ".pdf":
+                rows, rek_map, warnings = parse_siskeudes_rab_pdf(path)
+                src_kind = "PDF RAB (SEMULA)"
+            else:
+                rows, rek_map, warnings = load_rab_excel(path)
+                src_kind = "Excel RAB"
+        except Exception as exc:
+            if not silent:
+                messagebox.showerror("Gagal Membaca Data RAB", str(exc))
+            self._append_log("rab", f"Gagal membaca {path.name}: {exc}")
+            return
+
+        self.rab_rows = rows
+        self.rab_rekening_map = rek_map
+        self._populate_rab_rekening_choices()
+        self._refresh_rab_preview()
+
+        self._append_log("rab", f"{src_kind} dimuat: {path.name} ({len(rows)} baris, {len(rek_map)} rekening).")
+        for w in warnings[:6]:
+            self._append_log("rab", f"Info: {w}")
+        if not silent and path.suffix.lower() == ".pdf" and len(rek_map) > 1:
+            rek_list = "\n".join(f"• {k} — {v}" for k, v in rek_map.items())
+            messagebox.showinfo(
+                "PDF RAB Berhasil Dibaca (Mode SEMULA)",
+                f"Berhasil membaca {len(rows)} rincian dari {len(rek_map)} rekening (kolom SEMULA):\n\n"
+                f"{rek_list}\n\n"
+                "Pilih rekening di dropdown 'Filter Rekening' sesuai rekening yang sedang dibuka di Siskeudes, "
+                "lalu jalankan Mode Simulasi terlebih dulu!",
+            )
+
+    def create_new_rab_template(self) -> None:
+        p = filedialog.asksaveasfilename(
+            title="Simpan Template Excel RAB Rinci Baru",
+            initialdir=str(APP_DIR),
+            initialfile="Template_RAB_Rinci_Siskeudes.xlsx",
+            defaultextension=".xlsx",
+            filetypes=[("Excel Workbook", "*.xlsx")],
+        )
+        if not p:
+            return
+        try:
+            created = create_rab_template(p)
+            self.rab_source_path.set(str(created))
+            self.load_rab_source(created, silent=True)
+            self._append_log("rab", f"Template Excel RAB dibuat: {created.name}")
+            if messagebox.askyesno("Template RAB Dibuat", f"Template RAB berhasil dibuat:\n{created}\n\nBuka di Excel sekarang?"):
+                os.startfile(str(created))
+        except Exception as exc:
+            messagebox.showerror("Gagal Membuat Template RAB", str(exc))
+
+    def export_rab_to_excel(self) -> None:
+        if not self.rab_rows:
+            messagebox.showwarning("Belum Ada Data", "Import PDF RAB atau muat data terlebih dulu.")
+            return
+        p = filedialog.asksaveasfilename(
+            title="Simpan Data RAB ke Excel (.xlsx)",
+            initialdir=str(APP_DIR),
+            initialfile="Data_RAB_Rinci_Siskeudes.xlsx",
+            defaultextension=".xlsx",
+            filetypes=[("Excel Workbook", "*.xlsx")],
+        )
+        if not p:
+            return
+        try:
+            saved = create_rab_template(p, rows=self.rab_rows)
+            self.rab_source_path.set(str(saved))
+            self.load_rab_source(saved, silent=True)
+            self._append_log("rab", f"Data RAB diekspor ke Excel: {saved.name} ({len(self.rab_rows)} baris).")
+            if messagebox.askyesno("Berhasil Disimpan ke Excel", f"Data RAB tersimpan ke:\n{saved}\n\nBuka di Excel sekarang?"):
+                os.startfile(str(saved))
+        except Exception as exc:
+            messagebox.showerror("Gagal Ekspor Excel", str(exc))
+
+    def start_rab_bot(self) -> None:
+        if self.active_worker and self.active_worker.is_alive():
+            return
+        if not self.rab_rows:
+            messagebox.showwarning("Data RAB Kosong", "Klik 'Import PDF RAB' atau 'Pilih Excel' terlebih dulu.")
+            return
+
+        src_path = Path(self.rab_source_path.get().strip()) if self.rab_source_path.get().strip() else None
+        is_excel = bool(src_path and src_path.suffix.lower() == ".xlsx" and src_path.is_file())
+        if is_excel:
+            # Reload latest status from Excel while preserving selected rekening filter
+            prev_code = self.rab_rek_choice_to_code.get(self.rab_rek_filter_var.get(), "ALL")
+            self.load_rab_source(src_path, silent=True)
+            for lbl, cd in self.rab_rek_choice_to_code.items():
+                if cd == prev_code:
+                    self.rab_rek_filter_var.set(lbl)
+                    break
+            self._refresh_rab_preview()
+
+        selected_rows = self._filtered_rab_rows()
+        pending = [r for r in selected_rows if not r.is_done]
+        if not pending:
+            messagebox.showinfo("Selesai", "Semua baris pada rekening yang dipilih sudah berstatus SUKSES!")
+            return
+
+        dry_run = self.rab_dry_run.get()
+        if not dry_run and is_excel and src_path is not None:
+            ok_w, msg_w = check_excel_writable(src_path)
+            if not ok_w:
+                messagebox.showwarning("File Excel Sedang Terbuka", msg_w)
+                return
+
+        ok_s, msg_s = SiskeudesRabDriver().preflight_check()
+        if not ok_s:
+            self.check_siskeudes_all()
+            messagebox.showwarning("Siskeudes RAB Rinci Belum Siap", msg_s)
+            return
+
+        sd_override = self.rab_sumberdana_override.get()
+        use_no = self.rab_use_custom_no.get()
+        rek_label = self.rab_rek_filter_var.get()
+
+        def _eff_sd(r: RabRow) -> str:
+            return r.sumberdana if sd_override.startswith("Ikut Data") else sd_override
+
+        if dry_run:
+            r0 = pending[0]
+            prompt = (
+                "MODE SIMULASI RAB RINCI (AMAN — TANPA KLIK SIMPAN)\n\n"
+                f"Rekening dipilih : {rek_label}\n"
+                f"Menguji 1 baris pertama:\n"
+                f"• Nomor Urut   : {r0.nomor_urut or '(otomatis)'}\n"
+                f"• Uraian       : {r0.uraian}\n"
+                f"• Jumlah/Satuan: {r0.jumlah_satuan:g} {r0.satuan}\n"
+                f"• Harga Satuan : Rp {r0.harga_satuan:,.0f}\n"
+                f"• Sumberdana   : {resolve_sumberdana_label(_eff_sd(r0))}\n\n"
+                "Pastikan rekening yang terbuka di Siskeudes sudah sesuai.\n"
+                "Lepaskan mouse & keyboard. Tekan ESC kapan saja untuk stop.\nLanjutkan?"
+            )
+        else:
+            prompt = (
+                f"MODE INPUT RAB SUNGGUHAN — {len(pending)} BARIS AKAN DISIMPAN\n\n"
+                f"• Filter Rekening : {rek_label}\n"
+                f"• Jumlah Baris    : {len(pending)} rincian (kolom SEMULA)\n"
+                f"• Kecepatan       : {self.rab_speed_var.get()}\n"
+                f"• Sumberdana      : {sd_override}\n\n"
+                "PASTIKAN tab ':: RAB Rinci ::' di Siskeudes sudah berada di Rekening yang tepat!\n"
+                "JANGAN gerakkan mouse/keyboard saat bot berjalan.\n"
+                "Tekan ESC kapan saja untuk STOP DARURAT.\n\nMulai sekarang?"
+            )
+        if not messagebox.askyesno("Konfirmasi Auto-Input RAB Rinci", prompt):
+            return
+
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        self.log_file_path = LOG_DIR / f"rab_{time.strftime('%Y%m%d_%H%M%S')}.log"
+        self.stop_event.clear()
+        self.pause_event.clear()
+        self.active_module = "rab"
+
+        self.btn_rab_start.configure(state="disabled")
+        self.btn_rab_pause.configure(state="normal", text="⏸ Pause")
+        self.btn_rab_stop.configure(state="normal")
+        self.rab_progress.set(0)
+        self._switch_rab_subtab("Log Aktivitas")
+
+        targets = [pending[0]] if dry_run else pending
+        self.active_worker = threading.Thread(
+            target=self._run_rab_worker,
+            args=(src_path if is_excel else None, targets, sd_override, use_no, dry_run),
+            daemon=True,
+        )
+        self.active_worker.start()
+
+    def _run_rab_worker(
+        self,
+        excel_file: Path | None,
+        targets: list[RabRow],
+        sd_override: str,
+        use_custom_no: bool,
+        dry_run: bool,
+    ) -> None:
+        speed = SPEED_PROFILES.get(self.rab_speed_var.get(), SPEED_PROFILES["Normal (Disarankan - Online)"])
+        driver = SiskeudesRabDriver(
+            stop_event=self.stop_event,
+            pause_event=self.pause_event,
+            log_cb=lambda m: self._append_log("rab", m),
+            speed=speed,
+        )
+
+        sukses = errors = 0
+        total = len(targets)
+        self._append_log("rab", "=" * 52)
+        self._append_log("rab", f"MULAI INPUT RAB ({'SIMULASI 1 BARIS' if dry_run else f'{total} BARIS'}) — Jeda: {speed.name}")
+        self._append_log("rab", "Mulai dalam 2 detik... lepaskan mouse & keyboard.")
+
+        try:
+            driver._sleep(2.0)
+            for idx, row in enumerate(targets, start=1):
+                driver._guard()
+                eff_sd = row.sumberdana if sd_override.startswith("Ikut Data") else sd_override
+                self._append_log(
+                    "rab",
+                    f"[{idx}/{total}] No.{row.nomor_urut} | {row.uraian} | {row.jumlah_satuan:g} {row.satuan} x Rp {row.harga_satuan:,.0f} ({eff_sd})",
+                )
+                row.status = "PROSES..."
+                self.root.after(0, self._refresh_rab_preview)
+
+                res = driver.input_single_row(
+                    nomor_urut=row.nomor_urut,
+                    uraian=row.uraian,
+                    jumlah_satuan=row.jumlah_satuan,
+                    satuan=row.satuan,
+                    harga_satuan=row.harga_satuan,
+                    sumberdana=eff_sd,
+                    use_custom_no_urut=use_custom_no,
+                    dry_run=dry_run,
+                )
+                row.status = res.status
+                row.catatan = res.catatan
+                self.root.after(0, self._refresh_rab_preview)
+
+                if res.status == "SUKSES":
+                    sukses += 1
+                    self._append_log("rab", f"   -> SUKSES! No.{res.nomor_urut} | {res.uraian} | Anggaran: {res.anggaran_terbaca or '-'}")
+                elif res.status == "SIMULASI":
+                    self._append_log("rab", f"   -> SIMULASI SELESAI! {res.catatan}")
+                else:
+                    errors += 1
+                    self._append_log("rab", f"   -> ERROR: {res.catatan}")
+
+                if not dry_run and excel_file is not None and row.from_excel:
+                    try:
+                        update_rab_excel_result(excel_file, row.row_id, status=res.status, catatan=res.catatan)
+                    except Exception as exc:
+                        self._append_log("rab", f"   [PERINGATAN] Gagal simpan status ke Excel: {exc}")
+
+                frac = idx / max(1, total)
+                summary = f"Progres RAB: {idx}/{total} | Sukses: {sukses} | Error: {errors}"
+                self.root.after(0, lambda f=frac, s=summary: (self.rab_progress.set(f), self.lbl_rab_prog.configure(text=s)))
+        except BotStoppedError as exc:
+            self._append_log("rab", str(exc))
+        except RabPopupError as exc:
+            self._append_log("rab", f"STOP OTOMATIS — {exc}")
+            self.root.after(0, lambda m=str(exc): messagebox.showwarning("Pesan dari Siskeudes", m))
+        except (RabNotReadyError, TimeoutError) as exc:
+            self._append_log("rab", f"STOP — {exc}")
+            self.root.after(0, lambda m=str(exc): messagebox.showerror("Bot RAB Berhenti", m))
+        except Exception as exc:
+            self._append_log("rab", f"ERROR TAK TERDUGA: {exc}")
+            self.root.after(0, lambda m=str(exc): messagebox.showerror("Error", m))
+        finally:
+            final_msg = (
+                "SIMULASI RAB SELESAI — cek layar Siskeudes (belum diklik Simpan; klik Batal jika selesai cek)."
+                if dry_run
+                else f"SELESAI! Rincian RAB tersimpan: {sukses} | Error: {errors}"
+            )
+            self._append_log("rab", final_msg)
+            self.root.after(0, self._finish_rab_ui, final_msg, 0 if dry_run else sukses)
+
+    def _finish_rab_ui(self, msg: str, sukses_count: int = 0) -> None:
+        self.active_module = None
+        self.btn_rab_start.configure(state="normal")
+        self.btn_rab_pause.configure(state="disabled", text="⏸ Pause")
+        self.btn_rab_stop.configure(state="disabled")
+        self.lbl_rab_prog.configure(text=msg)
+        self._refresh_rab_start_btn()
+        self._refresh_rab_preview()
+        self.check_siskeudes_all()
+        if sukses_count > 0:
+            self._session_completed_items += sukses_count
+            self._session_completed_kind = "rincian RAB"
+            if not self.IS_PERSONAL_EDITION and not self._donation_shown_this_session:
+                self.root.after(
+                    450,
+                    lambda c=sukses_count: self._open_donation_dialog(mode="done", item_count=c, item_kind="rincian RAB"),
                 )
 
     # =========================================================================

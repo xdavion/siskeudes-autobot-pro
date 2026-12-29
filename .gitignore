@@ -22,9 +22,12 @@ assets/keygen_icon.ico
 BACA_PANDUAN.txt
 
 # Personal Village Data, Snapshots, & Large Release Binaries
+data siskiudes pdf/
 Template_Bukti_Pengeluaran_Siskeudes.xlsx
+Template_RAB_Rinci_Siskeudes.xlsx
 ui_snapshot.json
 siskeudes_form.png
+*.pdf
 *.exe
 *.zip
 *.mp4

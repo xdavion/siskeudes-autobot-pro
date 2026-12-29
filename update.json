@@ -1,8 +1,8 @@
 {
-  "version": "2.1.0",
-  "versionName": "2.1.0",
+  "version": "2.2.0",
+  "versionName": "2.2.0",
   "assetName": "Siskeudes_AutoBot_Pro.exe",
   "downloadUrl": "https://github.com/deathhc/siskeudes-autobot-pro/releases/latest/download/Siskeudes_AutoBot_Pro.exe",
-  "releaseUrl": "https://github.com/deathhc/siskeudes-autobot-pro/releases/tag/v2.1.0",
-  "changelog": "Rilis perdana di GitHub!\n- Fitur baru: Auto-Update otomatis via GitHub Releases (cek versi di latar belakang, unduh & pasang .exe otomatis + restart).\n- Auto-Input Bukti Pengeluaran (Kwitansi) dari Excel ke Siskeudes 2026 v2.0.9 dengan verifikasi nama & resume anti-dobel.\n- Auto-Cetak Kuitansi beruntun ke printer, mendukung SPP Biasa maupun SPP Daftar Nominatif (SILTAP).\n- 100% Gratis & Lokal tanpa kunci aktivasi."
+  "releaseUrl": "https://github.com/deathhc/siskeudes-autobot-pro/releases/tag/v2.2.0",
+  "changelog": "Fitur baru v2.2.0:\n- Tab baru 'Input RAB / SILTAP' untuk mengisi form Data Penganggaran APBDesa -> :: RAB Rinci :: (SILTAP, Tunjangan Perangkat Desa, & seluruh rincian Belanja RAB).\n- Import langsung dari file PDF cetak RAB Siskeudes (otomatis mengambil kolom SEMULA, bukan MENJADI) lengkap dengan Filter Rekening (misal 5.1.2.01 & 5.1.2.02).\n- Mendukung Template Excel RAB Rinci, ekspor hasil baca PDF ke Excel, pemetaan otomatis Sumberdana (ADD/DDS/PAD/PBH/PBP/PBK), Mode Simulasi aman, dan Resume Anti-Dobel."
 }

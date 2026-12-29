@@ -60,6 +60,7 @@ def main() -> None:
         "--hidden-import", "pywinauto.controls.win32_controls",
         "--hidden-import", "pywinauto.controls.common_controls",
         "--hidden-import", "openpyxl",
+        "--hidden-import", "pypdf",
         "--hidden-import", "PIL._tkinter_finder",
     ]
 

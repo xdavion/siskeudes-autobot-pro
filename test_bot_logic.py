@@ -133,6 +133,44 @@ class TestBotLogic(unittest.TestCase):
         self.assertFalse(res_u.has_update)
         self.assertEqual(res_u.remote_version, "2.1.0")
 
+    def test_rab_data_excel_roundtrip_and_sumberdana(self):
+        from rab_data import (
+            _RE_DETAIL_LINE,
+            create_rab_template,
+            format_qty_for_typing,
+            load_rab_excel,
+            resolve_sumberdana_label,
+            update_rab_excel_result,
+        )
+
+        self.assertEqual(resolve_sumberdana_label("ADD"), "Alokasi Dana Desa")
+        self.assertEqual(resolve_sumberdana_label("DDS"), "Dana Desa")
+        self.assertEqual(resolve_sumberdana_label("Alokasi Dana Desa (ADD)"), "Alokasi Dana Desa")
+        self.assertEqual(format_qty_for_typing(12.0), "12")
+        self.assertEqual(format_qty_for_typing(12.5), "12,5")
+
+        # Verify SEMULA column (NOT MENJADI) is extracted when both exist on a Perubahan RAB line
+        sample_line = "   01.   Penghasilan Tetap Sekretaris Desa   ADD   12  Bulan   2.500.000,00   30.000.000,00   6 Bulan   3.000.000,00   18.000.000,00   0,00"
+        m = _RE_DETAIL_LINE.match(sample_line)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), "01")
+        self.assertEqual(m.group(3), "ADD")
+        self.assertEqual(m.group(4), "12")
+        self.assertEqual(m.group(6), "2.500.000,00")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            xlsx = Path(tmp) / "rab.xlsx"
+            create_rab_template(xlsx)
+            rows, rek_map, warns = load_rab_excel(xlsx)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(warns, [])
+            self.assertIn("5.1.2.01", rek_map)
+            self.assertFalse(rows[0].is_done)
+            update_rab_excel_result(xlsx, rows[0].row_id, status="SUKSES", catatan="OK")
+            rows2, _, _ = load_rab_excel(xlsx)
+            self.assertTrue(rows2[0].is_done)
+            self.assertFalse(rows2[1].is_done)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
