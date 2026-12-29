@@ -388,9 +388,16 @@ class SiskeudesRabDriver:
         self._sleep(0.08)
 
     def _select_sumberdana(self, combo_ctrl, sumberdana_raw: str) -> str:
-        """Select Sumberdana in Delphi TDBLookupComboBox via incremental keyboard lookup."""
+        """Select Sumberdana in Delphi TDBLookupComboBox via incremental keyboard lookup (skipped if locked by Siskeudes)."""
         self._guard()
         target_label = resolve_sumberdana_label(sumberdana_raw)
+        try:
+            if not combo_ctrl.is_enabled():
+                self.log(f"   Sumberdana sudah otomatis/terkunci oleh Siskeudes (dilewati).")
+                return target_label or "Otomatis Siskeudes"
+        except Exception:
+            pass
+
         search_text = resolve_sumberdana_search_text(sumberdana_raw)
         if not search_text:
             return ""
@@ -406,7 +413,7 @@ class SiskeudesRabDriver:
         _send_keys_safe(search_text, pause=0.022)
         self._sleep(0.18)
 
-        # Commit selection cleanly via TAB (or check read-back text if Win32 exposes it)
+        # Commit selection cleanly via TAB
         keyboard.send_keys("{TAB}", pause=0.03)
         self._sleep(0.12)
         return target_label
@@ -448,15 +455,15 @@ class SiskeudesRabDriver:
         # 1. Klik Tambah
         self.log("   Klik tombol Tambah...")
         self._click_button_reliable(ctrl.btn_tambah)
-        if not self._wait_edit_mode(ctrl, want_edit=True, timeout=6.0):
+        if not self._wait_edit_mode(ctrl, want_edit=True, timeout=min(8.0, self.speed.server_timeout)):
             # Fallback WM_CLICK
             try:
                 user32.SendMessageW(ctrl.btn_tambah.handle, BM_CLICK, 0, 0)
             except Exception:
                 pass
-            if not self._wait_edit_mode(ctrl, want_edit=True, timeout=5.0):
+            if not self._wait_edit_mode(ctrl, want_edit=True, timeout=6.0):
                 raise TimeoutError("Form RAB Rinci tidak masuk mode input setelah klik Tambah.")
-        self._sleep(self.speed.after_tambah)
+        self._sleep(self.speed.step_delay)
 
         # 2. Nomor Urut (isi jika user minta atau jika Siskeudes membiarkannya kosong)
         cur_no = (ctrl.edit_no_urut.window_text() or "").strip()
@@ -513,7 +520,7 @@ class SiskeudesRabDriver:
         self.log(f"   Menyimpan No.{final_no} '{uraian_clean}' ({qty_str} {satuan} x {harga_str}, {sd_label})...")
         self._click_button_reliable(ctrl.btn_simpan)
 
-        save_deadline = time.monotonic() + self.speed.save_timeout
+        save_deadline = time.monotonic() + self.speed.server_timeout
         retried = False
         while time.monotonic() < save_deadline:
             self._guard()
@@ -522,7 +529,7 @@ class SiskeudesRabDriver:
                 raise RabPopupError(f"Siskeudes menolak simpan: {pop}")
 
             if (not self._is_edit_mode(ctrl)) and ctrl.btn_tambah.is_enabled():
-                self._sleep(self.speed.after_save)
+                self._sleep(self.speed.after_enter_delay)
                 return RabRowResult(
                     status="SUKSES",
                     nomor_urut=final_no,
@@ -532,7 +539,7 @@ class SiskeudesRabDriver:
                     catatan=f"OK ({sd_label})",
                 )
 
-            if not retried and (save_deadline - time.monotonic()) < (self.speed.save_timeout - 2.5):
+            if not retried and (save_deadline - time.monotonic()) < (self.speed.server_timeout - 2.5):
                 retried = True
                 self.log("   Mengirim ulang klik Simpan (BM_CLICK)...")
                 try:
