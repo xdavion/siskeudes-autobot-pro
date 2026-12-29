@@ -19,7 +19,7 @@ Aplikasi desktop portabel **100% Gratis & Lokal** (`.exe` tunggal tanpa install 
 
 ## Unduh Aplikasi Siap Pakai (Windows 10/11 64-bit)
 
-Buka halaman **[Releases Terbaru](https://github.com/deathhc/siskeudes-autobot-pro/releases/latest)** lalu unduh:
+Buka halaman **[Releases Terbaru](https://github.com/xdavion/siskeudes-autobot-pro/releases/latest)** lalu unduh:
 - `Siskeudes_AutoBot_Pro_v2.2.0_SiapUpload.zip` (paket lengkap: `.exe`, template Excel bersih, panduan HTML/PDF/TXT, & video tutorial HD), **atau**
 - `Siskeudes_AutoBot_Pro.exe` (langsung jalankan).
 
@@ -28,8 +28,8 @@ Buka halaman **[Releases Terbaru](https://github.com/deathhc/siskeudes-autobot-p
 ## Auto-Update via GitHub Releases
 
 Aplikasi terhubung otomatis ke endpoint GitHub Releases:
-- Utama: `https://api.github.com/repos/deathhc/siskeudes-autobot-pro/releases/latest`
-- Cadangan (anti rate-limit): `https://raw.githubusercontent.com/deathhc/siskeudes-autobot-pro/main/update.json`
+- Utama: `https://api.github.com/repos/xdavion/siskeudes-autobot-pro/releases/latest`
+- Cadangan (anti rate-limit): `https://raw.githubusercontent.com/xdavion/siskeudes-autobot-pro/main/update.json`
 
 ### Cara Rilis Versi Baru (Untuk Developer / Pemilik)
 1. Naikkan `APP_VERSION_NUM` di `app_updater.py` (contoh: `"2.2.0"`).
@@ -39,7 +39,7 @@ Aplikasi terhubung otomatis ke endpoint GitHub Releases:
    .\.venv\Scripts\python.exe build_exe.py
    ```
 4. Commit & push perubahan ke branch `main`.
-5. Buka repo `deathhc/siskeudes-autobot-pro` -> **Releases** -> **Draft a new release**:
+5. Buka repo `xdavion/siskeudes-autobot-pro` -> **Releases** -> **Draft a new release**:
    - Isi Tag versi (contoh `v2.2.0`), tulis changelog, lalu unggah `Siskeudes_AutoBot_Pro.exe` (wajib persis nama ini agar auto-updater langsung mengunduhnya) beserta file `.zip` paket lengkap, lalu klik **Publish release**.
 6. Pengguna yang membuka **Siskeudes AutoBot Pro** akan otomatis mendapat tombol **`⬆ v2.2.0`** dan bisa langsung klik **Unduh & Pasang Otomatis** dari dalam aplikasi!
 

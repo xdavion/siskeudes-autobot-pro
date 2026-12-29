@@ -28,7 +28,7 @@ from typing import Callable
 APP_VERSION_NUM = "2.2.0"
 APP_VERSION = f"v{APP_VERSION_NUM}"
 
-GITHUB_OWNER = "deathhc"
+GITHUB_OWNER = "xdavion"
 GITHUB_REPO = "siskeudes-autobot-pro"
 
 DEFAULT_UPDATE_URL = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"

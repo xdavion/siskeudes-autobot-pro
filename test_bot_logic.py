@@ -108,7 +108,7 @@ class TestBotLogic(unittest.TestCase):
         # Test GitHub Releases API JSON format
         gh_payload = {
             "tag_name": "v2.2.0",
-            "html_url": "https://github.com/deathhc/siskeudes-autobot-pro/releases/tag/v2.2.0",
+            "html_url": "https://github.com/xdavion/siskeudes-autobot-pro/releases/tag/v2.2.0",
             "body": "Perbaikan stabilitas Auto-Cetak.",
             "assets": [
                 {"name": "Siskeudes_AutoBot_Pro_v2.2.0_SiapUpload.zip", "browser_download_url": "https://example.com/app.zip", "size": 25000000},
@@ -125,7 +125,7 @@ class TestBotLogic(unittest.TestCase):
         # Test custom update.json format
         u_payload = {
             "version": "2.1.0",
-            "downloadUrl": "https://github.com/deathhc/siskeudes-autobot-pro/releases/latest/download/Siskeudes_AutoBot_Pro.exe",
+            "downloadUrl": "https://github.com/xdavion/siskeudes-autobot-pro/releases/latest/download/Siskeudes_AutoBot_Pro.exe",
             "changelog": "Rilis perdana auto-update.",
         }
         res_u = _parse_manifest_payload(u_payload, "2.1.0", "update.json")
