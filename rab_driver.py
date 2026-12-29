@@ -48,6 +48,7 @@ user32 = ctypes.windll.user32
 GWL_STYLE = -16
 ES_READONLY = 0x0800
 BM_CLICK = 0x00F5
+EM_SETSEL = 0x00B1
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -360,30 +361,44 @@ class SiskeudesRabDriver:
             return False, "Form RAB Rinci sedang dalam mode input/edit. Klik 'Batal' atau 'Simpan' dulu di Siskeudes."
         return True, "SIAP! Terhubung ke 'Data Penganggaran APBDesa -> :: RAB Rinci ::' (tombol Tambah aktif)."
 
+    def _clear_delphi_edit(self, edit_ctrl) -> None:
+        """Reliably clear any Delphi TDBEdit (classic Delphi TDBEdit ignores Ctrl+A!)."""
+        self._click_center(edit_ctrl)
+        self._sleep(0.06)
+        try:
+            user32.SendMessageW(edit_ctrl.handle, EM_SETSEL, 0, -1)
+        except Exception:
+            pass
+        self._sleep(0.03)
+        keyboard.send_keys("{BACKSPACE}", pause=0.02)
+        self._sleep(0.05)
+
+        # Double-check read-back; if any characters remain (e.g. 'Ls'), wipe with Shift+Home + Backspace loop
+        rem = (edit_ctrl.window_text() or "").strip()
+        if rem:
+            keyboard.send_keys("{END}+{HOME}{BACKSPACE}", pause=0.02)
+            self._sleep(0.04)
+            rem = (edit_ctrl.window_text() or "").strip()
+            if rem:
+                keyboard.send_keys("{END}" + ("{BACKSPACE}" * (len(rem) + 4)) + "{HOME}" + ("{DELETE}" * 4), pause=0.015)
+                self._sleep(0.05)
+
     def _focus_and_paste(self, edit_ctrl, text: str, verify: bool = True) -> None:
         self._guard()
-        self._click_center(edit_ctrl)
-        self._sleep(0.08)
-        keyboard.send_keys("^a", pause=0.02)
-        self._sleep(0.04)
+        self._clear_delphi_edit(edit_ctrl)
         pyperclip.copy(text)
         keyboard.send_keys("^v", pause=0.03)
         self._sleep(0.10)
         if verify:
             got = (edit_ctrl.window_text() or "").strip()
             if got != text.strip():
-                self._click_center(edit_ctrl)
-                self._sleep(0.06)
-                keyboard.send_keys("^a{BACKSPACE}", pause=0.02)
-                _send_keys_safe(text, pause=0.015)
+                self._clear_delphi_edit(edit_ctrl)
+                _send_keys_safe(text, pause=0.02)
                 self._sleep(0.08)
 
     def _focus_and_type(self, edit_ctrl, text: str) -> None:
         self._guard()
-        self._click_center(edit_ctrl)
-        self._sleep(0.08)
-        keyboard.send_keys("^a{BACKSPACE}", pause=0.02)
-        self._sleep(0.05)
+        self._clear_delphi_edit(edit_ctrl)
         _send_keys_safe(text, pause=0.02)
         self._sleep(0.08)
 
