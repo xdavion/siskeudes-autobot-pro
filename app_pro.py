@@ -29,7 +29,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
 import customtkinter as ctk
-from PIL import Image
+from PIL import Image, ImageDraw, ImageOps
 
 from app_updater import (
     APP_VERSION,
@@ -80,6 +80,7 @@ from siskeudes_driver import (
 )
 
 APP_NAME = "Siskeudes AutoBot Pro"
+DEVELOPER_GITHUB_URL = "https://github.com/xdavion"
 
 
 def get_app_dir() -> Path:
@@ -156,9 +157,11 @@ class SiskeudesAutoBotProApp:
         self._icon_path = get_resource_path("assets/app_icon.ico")
         self._apply_window_icon(self.root)
 
-        # Load bundled brand logo & QR donation image (public edition)
+        # Load bundled brand logo, developer avatar & QR donation image (public edition)
         self._logo_img_sm = self._load_ctk_image("assets/app_logo.png", (34, 34))
         self._logo_img_md = self._load_ctk_image("assets/app_logo.png", (42, 42))
+        self._avatar_img_sm = self._load_circular_avatar("assets/xdavion-avatar.png", (26, 26))
+        self._avatar_img_md = self._load_circular_avatar("assets/xdavion-avatar.png", (36, 36))
         self._qr_img_card = None if self.IS_PERSONAL_EDITION else self._load_ctk_image("assets/qris_payment.png", (170, 170))
         self._qr_img_large = None if self.IS_PERSONAL_EDITION else self._load_ctk_image("assets/qris_payment.png", (275, 275))
 
@@ -290,6 +293,36 @@ class SiskeudesAutoBotProApp:
         try:
             pil_img = Image.open(p)
             return ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=size)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _load_circular_avatar(rel_path: str, size: tuple[int, int]):
+        p = get_resource_path(rel_path)
+        if not p.exists():
+            return None
+        try:
+            scale = 4
+            w, h = size[0] * scale, size[1] * scale
+            img = Image.open(p).convert("RGBA")
+            img = ImageOps.fit(img, (w, h), method=Image.Resampling.LANCZOS)
+
+            mask = Image.new("L", (w, h), 0)
+            draw_mask = ImageDraw.Draw(mask)
+            draw_mask.ellipse((0, 0, w - 1, h - 1), fill=255)
+
+            out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            out.paste(img, (0, 0), mask)
+
+            draw_ring = ImageDraw.Draw(out)
+            ring_w = max(2, scale * 2)
+            draw_ring.ellipse(
+                (ring_w // 2, ring_w // 2, w - 1 - ring_w // 2, h - 1 - ring_w // 2),
+                outline=(16, 185, 129, 220),
+                width=ring_w,
+            )
+            final_img = out.resize(size, Image.Resampling.LANCZOS)
+            return ctk.CTkImage(light_image=final_img, dark_image=final_img, size=size)
         except Exception:
             return None
 
@@ -591,9 +624,65 @@ class SiskeudesAutoBotProApp:
         )
         self.nav_seg.pack(fill="x", padx=10, pady=8)
 
+        # Persistent Developer Credit Footer Bar (packed before page_host so it stays anchored)
+        footer_bar = ctk.CTkFrame(
+            self.container,
+            fg_color=("#F8FAFC", "#0F172A"),
+            corner_radius=0,
+            height=40,
+            border_width=1,
+            border_color=("#E2E8F0", "#1E293B"),
+        )
+        footer_bar.pack(side="bottom", fill="x")
+        footer_bar.pack_propagate(False)
+
+        footer_left = ctk.CTkFrame(footer_bar, fg_color="transparent")
+        footer_left.pack(side="left", padx=12, pady=4)
+        if self._avatar_img_sm is not None:
+            ctk.CTkLabel(footer_left, text="", image=self._avatar_img_sm).pack(side="left", padx=(0, 8))
+        else:
+            ctk.CTkLabel(
+                footer_left,
+                text="X",
+                width=24,
+                height=24,
+                corner_radius=12,
+                fg_color="#0F766E",
+                text_color="#FFFFFF",
+                font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            ).pack(side="left", padx=(0, 8))
+
+        ctk.CTkLabel(
+            footer_left,
+            text="Developed by xdavion",
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            text_color=("#0F172A", "#F1F5F9"),
+        ).pack(side="left")
+        ctk.CTkLabel(
+            footer_left,
+            text=f"  •  MIT License • {APP_VERSION}",
+            font=ctk.CTkFont("Segoe UI", 10),
+            text_color=("#64748B", "#94A3B8"),
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            footer_bar,
+            text="Find on GitHub ↗",
+            command=lambda: webbrowser.open(DEVELOPER_GITHUB_URL),
+            height=26,
+            width=122,
+            corner_radius=13,
+            fg_color=("#0F172A", "#1E293B"),
+            hover_color=("#1E293B", "#334155"),
+            border_width=1,
+            border_color=("#334155", "#475569"),
+            text_color=("#F8FAFC", "#E2E8F0"),
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+        ).pack(side="right", padx=12, pady=6)
+
         # Page Host
         self.page_host = ctk.CTkFrame(self.container, fg_color="transparent")
-        self.page_host.pack(fill="both", expand=True, padx=10, pady=(6, 8))
+        self.page_host.pack(fill="both", expand=True, padx=10, pady=(6, 6))
 
         self.pages: dict[str, ctk.CTkFrame] = {}
         self.pages["Input Kwitansi"] = self._build_input_page(self.page_host)
@@ -1674,6 +1763,50 @@ class SiskeudesAutoBotProApp:
             anchor="w",
             wraplength=505,
         ).pack(fill="x", anchor="w")
+
+        # Developer Credit Card
+        dev_card = ctk.CTkFrame(
+            page,
+            fg_color=("#FFFFFF", "#1E293B"),
+            corner_radius=10,
+            border_width=1,
+            border_color=("#CBD5E1", "#334155"),
+        )
+        dev_card.pack(fill="x", pady=(0, 8))
+        di = ctk.CTkFrame(dev_card, fg_color="transparent")
+        di.pack(fill="x", padx=14, pady=10)
+
+        dev_left = ctk.CTkFrame(di, fg_color="transparent")
+        dev_left.pack(side="left", fill="x", expand=True)
+        if self._avatar_img_md is not None:
+            ctk.CTkLabel(dev_left, text="", image=self._avatar_img_md).pack(side="left", padx=(0, 10))
+        dev_txt = ctk.CTkFrame(dev_left, fg_color="transparent")
+        dev_txt.pack(side="left")
+        ctk.CTkLabel(
+            dev_txt,
+            text="Developed by xdavion",
+            font=ctk.CTkFont("Segoe UI", 11, "bold"),
+            text_color=("#0F172A", "#F8FAFC"),
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            dev_txt,
+            text=f"MIT License • {APP_VERSION}",
+            font=ctk.CTkFont("Segoe UI", 10),
+            text_color=("#64748B", "#94A3B8"),
+        ).pack(anchor="w")
+
+        ctk.CTkButton(
+            di,
+            text="Find on GitHub ↗",
+            command=lambda: webbrowser.open(DEVELOPER_GITHUB_URL),
+            height=30,
+            width=132,
+            corner_radius=15,
+            fg_color="#0F766E",
+            hover_color="#115E59",
+            text_color="#FFFFFF",
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+        ).pack(side="right")
 
         return page
 

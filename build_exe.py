@@ -38,8 +38,9 @@ def main() -> None:
     app_icon = str(BASE_DIR / "assets" / "app_icon.ico")
     app_logo = str(BASE_DIR / "assets" / "app_logo.png")
     qris_img = str(BASE_DIR / "assets" / "qris_payment.png")
+    avatar_img = str(BASE_DIR / "assets" / "xdavion-avatar.png")
 
-    for req in (app_icon, app_logo, qris_img):
+    for req in (app_icon, app_logo, qris_img, avatar_img):
         if not Path(req).is_file():
             raise FileNotFoundError(f"Asset wajib tidak ditemukan: {req}")
 
@@ -80,6 +81,7 @@ def main() -> None:
             "--add-data", f"{app_icon};assets",
             "--add-data", f"{app_logo};assets",
             "--add-data", f"{qris_img};assets",
+            "--add-data", f"{avatar_img};assets",
             *common_excludes,
             "--exclude-module", "app_pro_pribadi",
             *common_hidden,
@@ -113,6 +115,7 @@ def main() -> None:
                 "--collect-data", "customtkinter",
                 "--add-data", f"{app_icon};assets",
                 "--add-data", f"{app_logo};assets",
+                "--add-data", f"{avatar_img};assets",
                 *common_excludes,
                 *common_hidden,
                 str(pribadi_src),

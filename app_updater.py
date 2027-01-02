@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION_NUM = "2.2.0"
+APP_VERSION_NUM = "2.2.1"
 APP_VERSION = f"v{APP_VERSION_NUM}"
 
 GITHUB_OWNER = "xdavion"

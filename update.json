@@ -1,8 +1,8 @@
 {
-  "version": "2.2.0",
-  "versionName": "2.2.0",
+  "version": "2.2.1",
+  "versionName": "2.2.1",
   "assetName": "Siskeudes_AutoBot_Pro.exe",
   "downloadUrl": "https://github.com/xdavion/siskeudes-autobot-pro/releases/latest/download/Siskeudes_AutoBot_Pro.exe",
-  "releaseUrl": "https://github.com/xdavion/siskeudes-autobot-pro/releases/tag/v2.2.0",
-  "changelog": "Fitur baru v2.2.0:\n- Tab baru 'Input RAB / SILTAP' untuk mengisi form Data Penganggaran APBDesa -> :: RAB Rinci :: (SILTAP, Tunjangan Perangkat Desa, & seluruh rincian Belanja RAB).\n- Import langsung dari file PDF cetak RAB Siskeudes (otomatis mengambil kolom SEMULA, bukan MENJADI) lengkap dengan Filter Rekening (misal 5.1.2.01 & 5.1.2.02).\n- Mendukung Template Excel RAB Rinci, ekspor hasil baca PDF ke Excel, pemetaan otomatis Sumberdana (ADD/DDS/PAD/PBH/PBP/PBK), Mode Simulasi aman, dan Resume Anti-Dobel."
+  "releaseUrl": "https://github.com/xdavion/siskeudes-autobot-pro/releases/tag/v2.2.1",
+  "changelog": "Pembaruan v2.2.1:\n- Menambahkan lisensi open-source MIT License.\n- Menambahkan footer kredit pengembang xdavion dengan foto avatar mini dan tautan GitHub langsung di dalam aplikasi."
 }
